@@ -1,0 +1,118 @@
+#!/usr/bin/env bash
+# trava-global: serializa comandos pesados numa fila com flock, com nice/ionice e log de espera.
+#
+# Dois jeitos de usar:
+#   1) Direto:   trava-global [-f fila] [-w segundos] [-n nice] [-i classe] [-p] -- comando args...
+#   2) Wrapper:  instalar.sh põe este script no lugar de um binário (o original vira <binario>.real).
+#                Quem chama o binário não muda nada: passa a entrar na fila sem saber.
+#
+# Variáveis (também lidas de <wrapper>.trava.conf, no modo wrapper):
+#   TRAVA_FILA       nome da fila (padrão: global). Comandos na mesma fila rodam um por vez.
+#   TRAVA_DIR        pasta dos arquivos de trava (padrão: /run/lock se gravável, senão /tmp)
+#   TRAVA_ESPERA     segundos máximos esperando a vez; vazio ou 0 = espera o quanto for (padrão: vazio)
+#   TRAVA_NICE       nice do comando (padrão: 15)
+#   TRAVA_IONICE     classe de IO do ionice: 1 tempo real, 2 normal, 3 ocioso (padrão: 3)
+#   TRAVA_PRIORIDADE 1 = fila própria "<fila>-prioridade", sem nice e sem ionice (pra quem não pode esperar o lote)
+#   TRAVA_ARGS_FIM   argumentos acrescentados no fim do comando (ex.: "-t 3" pra limitar threads)
+#   TRAVA_LOG        arquivo de log (padrão: sem log). Uma linha por execução: fila, espera, duração, saída.
+#
+# Saídas: o código do próprio comando; 75 (EX_TEMPFAIL) se desistiu de esperar a vez.
+set -uo pipefail
+
+uso() {
+  sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'
+  exit "${1:-0}"
+}
+
+agora() { date +%s.%N; }
+log() {
+  [ -n "${TRAVA_LOG:-}" ] || return 0
+  printf '%s fila=%s pid=%s %s\n' "$(date '+%F %T')" "$fila" "$$" "$*" >>"$TRAVA_LOG" 2>/dev/null || true
+}
+
+# --- modo wrapper: chamado com o nome de um binário que tem <nome>.real ao lado ---
+chamado="$0"
+modo_wrapper=0
+if [ "$(basename "$chamado")" != "trava-global" ] && [ -x "$chamado.real" ]; then
+  modo_wrapper=1
+  # shellcheck disable=SC1090
+  [ -r "$chamado.trava.conf" ] && . "$chamado.trava.conf"
+fi
+
+fila="${TRAVA_FILA:-global}"
+espera="${TRAVA_ESPERA:-}"
+nice_n="${TRAVA_NICE:-15}"
+io_classe="${TRAVA_IONICE:-3}"
+prioridade="${TRAVA_PRIORIDADE:-0}"
+
+if [ "$modo_wrapper" = 1 ]; then
+  set -- "$chamado.real" "$@"
+else
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      -f|--fila) fila="$2"; shift 2 ;;
+      -w|--espera) espera="$2"; shift 2 ;;
+      -n|--nice) nice_n="$2"; shift 2 ;;
+      -i|--ionice) io_classe="$2"; shift 2 ;;
+      -p|--prioridade) prioridade=1; shift ;;
+      -h|--help) uso 0 ;;
+      --) shift; break ;;
+      -*) echo "trava-global: opção desconhecida: $1" >&2; uso 2 ;;
+      *) break ;;
+    esac
+  done
+  [ $# -gt 0 ] || uso 2
+fi
+
+# argumentos extras no fim (o último -t vence em muitos programas, ex.: whisper.cpp)
+if [ -n "${TRAVA_ARGS_FIM:-}" ]; then
+  # shellcheck disable=SC2206
+  extra=( $TRAVA_ARGS_FIM )
+  set -- "$@" "${extra[@]}"
+fi
+
+if [ "$prioridade" = 1 ]; then
+  fila="$fila-prioridade"
+fi
+
+dir="${TRAVA_DIR:-}"
+if [ -z "$dir" ]; then
+  if [ -w /run/lock ]; then dir=/run/lock; else dir=/tmp; fi
+fi
+trava="$dir/trava-global.$fila.lock"
+
+# abre o arquivo de trava no fd 9; o fd é herdado pelo comando, então a trava dura até ele terminar
+exec 9>>"$trava" || { echo "trava-global: não consegui abrir $trava" >&2; exit 1; }
+
+t0="$(agora)"
+if ! flock -n 9; then
+  [ -t 2 ] && echo "trava-global: fila '$fila' ocupada, esperando a vez..." >&2
+  if [ -n "$espera" ] && [ "$espera" != 0 ]; then
+    if ! flock -w "$espera" 9; then
+      log "desistiu espera=${espera}s cmd=$(basename "$1")"
+      echo "trava-global: desisti depois de ${espera}s na fila '$fila'" >&2
+      exit 75
+    fi
+  else
+    flock 9
+  fi
+fi
+t1="$(agora)"
+esperou="$(awk -v a="$t0" -v b="$t1" 'BEGIN{printf "%.1f", b-a}')"
+
+pre=()
+if [ "$prioridade" != 1 ]; then
+  pre+=(nice -n "$nice_n")
+  command -v ionice >/dev/null 2>&1 && pre+=(ionice -c "$io_classe")
+fi
+
+if [ -z "${TRAVA_LOG:-}" ]; then
+  # sem log: exec direto, o comando herda o fd 9 (trava) e o PID
+  exec "${pre[@]}" "$@"
+fi
+
+"${pre[@]}" "$@"
+rc=$?
+t2="$(agora)"
+log "esperou=${esperou}s rodou=$(awk -v a="$t1" -v b="$t2" 'BEGIN{printf "%.1f", b-a}')s saida=$rc cmd=$(basename "$1")"
+exit "$rc"
