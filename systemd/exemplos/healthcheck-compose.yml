@@ -1,0 +1,13 @@
+# Health checks agressivos (a cada 5 s) em vários containers somam carga constante e acordam a CPU à toa.
+# Padrão que uso: checagem a cada 60 s no dia a dia, e a cada 5 s só durante a subida (start_interval).
+# Requer Docker Engine 25+ (start_interval).
+services:
+  app:
+    image: exemplo/app:latest
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8080/saude"]
+      interval: 60s
+      timeout: 10s
+      retries: 3
+      start_period: 120s
+      start_interval: 5s
