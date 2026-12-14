@@ -1,0 +1,17 @@
+# Faixa de LOTE: trabalho pesado sem pressa (render, transcrição, scraping, relatórios, navegador headless).
+# Tudo que entra aqui, somado, usa no máximo metade de uma máquina de 8 threads e PERDE a disputa de CPU, disco
+# e memória pra qualquer serviço fora daqui. Ajuste CPUQuota ao seu número de threads (100% = 1 thread).
+#
+# Instalar (serviços de usuário):  cp lote.slice ~/.config/systemd/user/ && systemctl --user daemon-reload
+# Instalar (serviços do sistema):  cp lote.slice /etc/systemd/system/   && systemctl daemon-reload
+[Unit]
+Description=Faixa de lote: trabalho pesado sem pressa, no maximo metade da CPU, prioridade baixa
+
+[Slice]
+# peso relativo na disputa (padrão do systemd = 100): quando a máquina aperta, o lote recebe 1/5 da fatia
+CPUWeight=20
+# teto absoluto: 4 threads no total, mesmo com a máquina ociosa
+CPUQuota=400%
+IOWeight=20
+# acima disso o kernel recupera memória do grupo com força (throttling), antes de afogar o resto em swap
+MemoryHigh=6G

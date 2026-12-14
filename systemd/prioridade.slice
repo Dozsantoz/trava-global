@@ -1,0 +1,12 @@
+# Faixa de PRIORIDADE: o que precisa responder na hora (atendimento, API, servidor de jogo, webhook).
+# Ganha de todo o resto na disputa de CPU e disco. Sem teto: quando sobra máquina, usa o que precisar.
+#
+# Serviço novo entra com:  [Service]  Slice=prioridade.slice
+[Unit]
+Description=Faixa de prioridade: o que precisa responder na hora
+
+[Slice]
+CPUWeight=1000
+IOWeight=1000
+# protege a memória de trabalho do grupo contra recuperação quando a máquina aperta
+MemoryLow=1G
