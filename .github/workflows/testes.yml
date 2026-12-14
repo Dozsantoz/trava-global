@@ -1,0 +1,24 @@
+name: testes
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  testes:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: shellcheck
+        run: shellcheck trava-global instalar.sh medir.sh testes/*.sh
+      - name: systemd-analyze verify
+        run: |
+          d=$(mktemp -d); cp systemd/*.slice "$d"/
+          printf '[Unit]\nDescription=teste\n[Service]\nExecStart=/bin/true\nSlice=lote.slice\n' > "$d/teste.service"
+          cd "$d" && systemd-analyze verify ./lote.slice ./prioridade.slice ./teste.service
+      - name: concorrência
+        run: ./testes/demo-concorrencia.sh
+      - name: medir (fumaça)
+        run: |
+          ./medir.sh coletar -s 3 -i 1 > antes.csv
+          ./medir.sh resumo antes.csv antes.csv
